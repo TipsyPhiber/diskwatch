@@ -1,0 +1,27 @@
+# diskwatch sample config. Values shown here are the built-in defaults.
+# CLI flags > DISKWATCH_* env vars > this file > built-in defaults.
+
+collect_interval_seconds: 5
+prometheus_port: 9090
+prometheus_host: 0.0.0.0
+alert_log_path: ./alerts.jsonl
+
+# Anomaly detection
+z_threshold: 3.0
+min_anomaly_duration_polls: 3      # consecutive polls above z-threshold required to alert
+alert_cooldown_seconds: 300        # suppress duplicate (device, metric) alerts within this window
+
+# Baseline window
+baseline_window_days: 7            # rolling window length
+min_observations: 288              # warmup gate (24h at 5s intervals)
+
+# Device selection
+exclude_device_prefixes:
+  - loop
+  - ram
+  - sr
+devices: []                        # empty = monitor everything not excluded
+
+# Log rotation
+alert_log_max_bytes: 52428800      # 50 MiB
+alert_log_backup_count: 5
