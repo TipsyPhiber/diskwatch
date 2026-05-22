@@ -180,6 +180,9 @@ def run_monitor(args: argparse.Namespace) -> int:
                 break
             elapsed = time.time() - tick
             stop.wait(max(0.0, config.collect_interval_seconds - elapsed))
+    except Exception as e:
+        print(f"diskwatch: an error occurred: {e}", file=sys.stderr)
+        return 1
     finally:
         alert_log.close()
         exporter.stop()

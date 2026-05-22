@@ -1,191 +1,67 @@
-# diskwatch
+# DiskWatch
 
-A block-device health monitor that reads I/O metrics from `/proc/diskstats`,
-builds a statistical baseline per device, and flags anomalous patterns that
-historically precede drive failures. Metrics are exposed as a Prometheus
-endpoint and alerts are written to a JSONL log.
+DiskWatch is a tool designed to monitor disk usage and performance metrics, detect anomalies, and log alerts.
 
-* Pure Python 3.11+. No third-party disk libraries.
-* One Linux host. No remote agents, no databases.
-* Detects anomalies via z-score against a rolling baseline.
+## Overview
 
-## Architecture
+The `diskwatch` project consists of several modules that work together to achieve its monitoring goals:
 
-```
-┌─────────────────────────────────────────────────────┐
-│                      CLI Layer                      │
-│         monitor | status | report | --help          │
-└────────────────────────┬────────────────────────────┘
-                         │
-┌────────────────────────▼────────────────────────────┐
-│                   Collector                         │
-│        Reads /proc/diskstats on interval            │
-│        Parses fields into DiskStat dataclass        │
-└────────────────────────┬────────────────────────────┘
-                         │
-┌────────────────────────▼────────────────────────────┐
-│                 Baseline Engine                     │
-│     Maintains rolling window of observations        │
-│     Computes mean, stddev per metric per device     │
-└──────────────┬─────────────────────┬────────────────┘
-               │                     │
-┌──────────────▼──────┐   ┌──────────▼──────────────┐
-│  Anomaly Detector   │   │   Prometheus Exporter   │
-│  Z-score per metric │   │  HTTP server on :9090   │
-│  Writes JSON alerts │   │  /metrics endpoint      │
-└─────────────────────┘   └─────────────────────────┘
-```
+1. **Collector**: Reads `/proc/diskstats` and produces (DiskStat, DerivedMetrics | None) tuples.
+2. **Baseline**: Maintains a rolling window for each tracked metric and calculates z-scores to detect anomalies.
+3. **Detector**: Generates Alert objects when a metric's z-score crosses the threshold.
+4. **AlertLog**: Logs alerts to files with rotation based on file size.
+5. **Exporter**: Exports metrics to Prometheus.
+6. **CLI**: Provides command-line interface for running different monitoring tasks.
 
-## Install
+## Modules
 
-```bash
-git clone https://github.com/TipsyPhiber/diskwatch
-cd diskwatch
-pip install -r requirements.txt
-```
+### diskwatch/collector.py
+- Reads `/proc/diskstats` and computes derived metrics like IOPS, throughput, etc.
+- Filters devices based on configuration.
 
-Requires Linux with `/proc/diskstats` (kernel 4.18+).
+### diskwatch/baseline.py
+- Maintains a rolling window of metric values for each device.
+- Calculates mean, standard deviation, and z-scores to detect anomalies.
+- Provides methods to update metrics and check if the baseline is ready.
 
-## Quick start
+### diskwatch/detector.py
+- Detects anomalies based on z-scores and generates Alert objects.
+- Implements suppression rules to avoid false positives.
+
+### diskwatch/alertlog.py
+- Logs alerts to files with rotation when the file size reaches a certain limit.
+- Provides methods to write alerts, rotate logs, and close log files.
+
+### diskwatch/exporter.py
+- Exports metrics to Prometheus for visualization and alerting.
+- Updates Prometheus gauges with current metric values and records alerts.
+
+### diskwatch/cli.py
+- Provides command-line interface for running different monitoring tasks.
+- Parses configuration from YAML, environment variables, and CLI arguments.
+
+## Usage
+
+To run the DiskWatch tool, use the following commands:
 
 ```bash
-# Run the monitor daemon
-python -m diskwatch monitor
-
-# In another terminal, scrape Prometheus
-curl localhost:9090/metrics | grep diskwatch_
-
-# Quick snapshot of current I/O
-python -m diskwatch status
-
-# Summarise alerts emitted in the last 24h
-python -m diskwatch report --since 24h
+python -m diskwatch monitor --config path/to/config.yaml
+python -m diskwatch status --config path/to/config.yaml
+python -m diskwatch report --config path/to/config.yaml
 ```
-
-The daemon polls `/proc/diskstats` every 5 seconds by default, builds a
-per-device baseline over 7 days, and starts alerting once 24h of warmup data
-is collected. During the warmup period no alerts are emitted but Prometheus
-gauges are live.
-
-## Subcommands
-
-### `monitor`
-
-Long-running daemon. Polls, updates the baseline, scores metrics, writes
-alerts, and serves the Prometheus exporter.
-
-```
-python -m diskwatch monitor [--interval 5] [--port 9090] [--log ./alerts.jsonl]
-                            [--devices sda,sdb] [--exclude loop,ram]
-                            [--z-threshold 3.0] [--window-days 7]
-                            [--config diskwatch.yaml]
-```
-
-### `status`
-
-Polls `/proc/diskstats` twice (default 1s apart) and prints derived per-device
-metrics. Pass `--json` for machine-readable output. Note that baseline state
-lives in-memory in the daemon, so `status` only reports the current snapshot.
-
-```
-python -m diskwatch status [--json] [--sample-interval 1.0]
-```
-
-### `report`
-
-Reads `alerts.jsonl`, filters by `--since` and `--device`, and prints alert
-counts by device/severity, top anomalous metrics, and the most recent alerts.
-
-```
-python -m diskwatch report [--since 24h] [--device sda] [--json]
-```
-
-`--since` accepts a number followed by `s`, `m`, `h`, or `d` (e.g. `90m`,
-`3d`, `7200s`).
-
-## Derived metrics
-
-Per-poll deltas computed from the cumulative kernel counters:
-
-| Metric                  | How it is computed                                                |
-| ----------------------- | ----------------------------------------------------------------- |
-| `read_iops`             | Δ reads_completed / interval seconds                              |
-| `write_iops`            | Δ writes_completed / interval seconds                             |
-| `read_throughput_kb`    | (Δ sectors_read × 512) / 1024 / interval seconds                  |
-| `write_throughput_kb`   | (Δ sectors_written × 512) / 1024 / interval seconds               |
-| `io_utilization_pct`    | Δ time_doing_io_ms / (interval × 1000) × 100                      |
-| `avg_queue_depth`       | Δ weighted_io_time_ms / Δ time_doing_io_ms                        |
-| `avg_read_latency_ms`   | Δ time_reading_ms / Δ reads_completed                             |
-| `avg_write_latency_ms`  | Δ time_writing_ms / Δ writes_completed                            |
-
-Negative counter deltas (device reset / hot-removal) are clamped to zero.
-
-## Prometheus metrics
-
-All metrics use the `device` label; some add a `metric` or `severity` label.
-
-| Name                              | Type    | Labels             |
-| --------------------------------- | ------- | ------------------ |
-| `diskwatch_read_iops`             | Gauge   | device             |
-| `diskwatch_write_iops`            | Gauge   | device             |
-| `diskwatch_read_throughput_kb`    | Gauge   | device             |
-| `diskwatch_write_throughput_kb`   | Gauge   | device             |
-| `diskwatch_io_utilization_pct`    | Gauge   | device             |
-| `diskwatch_avg_read_latency_ms`   | Gauge   | device             |
-| `diskwatch_avg_write_latency_ms`  | Gauge   | device             |
-| `diskwatch_anomaly_zscore`        | Gauge   | device, metric     |
-| `diskwatch_alerts_total`          | Counter | device, severity   |
-| `diskwatch_baseline_ready`        | Gauge   | device             |
-
-## Alert schema
-
-One JSON object per line, appended to `alerts.jsonl`:
-
-```json
-{
-  "timestamp": "2025-11-01T14:23:01Z",
-  "device": "sda",
-  "metric": "avg_write_latency_ms",
-  "observed": 142.7,
-  "baseline_mean": 4.3,
-  "baseline_stddev": 1.1,
-  "zscore": 125.8,
-  "severity": "warning",
-  "message": "avg_write_latency_ms on sda is 125.8 standard deviations above baseline"
-}
-```
-
-Severity is assigned by `|zscore|`:
-
-| Range       | Severity   |
-| ----------- | ---------- |
-| 3.0 – 5.0   | warning    |
-| 5.0 – 10.0  | critical   |
-| ≥ 10.0      | emergency  |
-
-The log rotates at 50 MiB and retains the last 5 rotated files.
-
-## Suppression rules
-
-Two safeguards keep alert volume tame:
-
-* **Sliding window** — a metric must exceed `z_threshold` on
-  `min_anomaly_duration_polls` consecutive polls before an alert is emitted
-  (default 3 polls = 15s at the default interval). One-poll spikes are
-  ignored.
-* **Cooldown** — once an alert fires for `(device, metric)`, the pair is
-  silent for `alert_cooldown_seconds` (default 300s) and the consecutive-poll
-  counter resets.
 
 ## Configuration
 
-Settings are loaded in priority order: **CLI flags > `DISKWATCH_*` env vars >
-`diskwatch.yaml` in the working directory > built-in defaults**.
+The configuration can be specified in a YAML file or through environment variables. The CLI arguments will override the other sources.
 
-See `diskwatch.yaml` in this repo for a sample with every setting documented.
+## Testing
 
-## Tests
+Unit tests are located in the `diskwatch/tests` directory. To run the tests, use:
 
 ```bash
-python -m pytest diskwatch/tests/ -v
+pytest diskwatch/tests/
 ```
+
+## Contributing
+
+Contributions to DiskWatch are welcome! Please fork the repository and submit a pull request with your changes.
