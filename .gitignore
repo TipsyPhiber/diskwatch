@@ -6,6 +6,7 @@ __pycache__/
 venv/
 alerts.jsonl
 alerts.jsonl.*
+.aider.*
 
 # Local-only spec source (Word doc; not committed)
 diskwatch_spec.md.docx

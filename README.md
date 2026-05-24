@@ -62,6 +62,18 @@ Unit tests are located in the `diskwatch/tests` directory. To run the tests, use
 pytest diskwatch/tests/
 ```
 
+## Grafana dashboard
+
+A ready-to-import dashboard lives at [`grafana/diskwatch-dashboard.json`](grafana/diskwatch-dashboard.json). It expects a Prometheus datasource scraping the exporter (default `:9090`) and provides:
+
+- IOPS, throughput, latency, and I/O utilization per device
+- Z-score per metric with threshold lines at 2 and 3
+- Alert rate, max |z|, and a per-device/severity alert table
+- A `device` template variable populated from `diskwatch_baseline_ready`
+- Annotations on the alert counter so each alert appears as a marker on every panel
+
+Import via **Grafana → Dashboards → New → Import** and paste the JSON, or provision it by dropping the file into your Grafana provisioning directory.
+
 ## Contributing
 
 Contributions to DiskWatch are welcome! Please fork the repository and submit a pull request with your changes.
